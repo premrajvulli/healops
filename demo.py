@@ -1,4 +1,5 @@
 """Run a deterministic five-event drill on an in-memory database."""
+
 from engine import IncidentStore
 
 EVENTS = [

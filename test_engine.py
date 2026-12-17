@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
 from engine import IncidentStore
 
 
@@ -70,11 +71,13 @@ class PolicyTests(unittest.TestCase):
                     store.close()
 
             with ThreadPoolExecutor(max_workers=4) as pool:
-                self.assertEqual(list(pool.map(worker, range(1,9))), ["RESOLVED"]*8)
+                self.assertEqual(list(pool.map(worker, range(1, 9))), ["RESOLVED"] * 8)
             reopened = IncidentStore(path)
             try:
                 self.assertEqual(reopened.effects(), [("b", "restart", "api")])
-                self.assertEqual([x["state"] for x in reopened.history("b")],
-                                 ["READY", "SIMULATED", "RESOLVED"])
+                self.assertEqual(
+                    [x["state"] for x in reopened.history("b")],
+                    ["READY", "SIMULATED", "RESOLVED"],
+                )
             finally:
                 reopened.close()

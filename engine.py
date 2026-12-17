@@ -1,4 +1,5 @@
 """Local incident policy simulator. All side effects are SQLite writes."""
+
 import sqlite3
 from contextlib import contextmanager
 
@@ -41,22 +42,31 @@ class IncidentStore:
 
     def _transition(self, event, state, now, actor):
         self.db.execute("UPDATE incidents SET status=? WHERE id=?", (state, event))
-        self.db.execute("INSERT INTO audit(incident,ts,actor,state) VALUES (?,?,?,?)",
-                        (event, now, actor, state))
+        self.db.execute(
+            "INSERT INTO audit(incident,ts,actor,state) VALUES (?,?,?,?)",
+            (event, now, actor, state),
+        )
         return state
 
     def detect(self, event, kind, target, evidence, now):
-        if not all(isinstance(x, str) and x.strip() for x in (event, kind, target, evidence)):
+        if not all(
+            isinstance(x, str) and x.strip() for x in (event, kind, target, evidence)
+        ):
             raise ValueError("Event, kind, target and evidence are required")
         state, action = RULES.get(kind, ("BLOCKED", "none"))
         with self.transaction():
             fresh = self.db.execute(
                 "INSERT OR IGNORE INTO incidents VALUES (?,?,?,?,?,?,?)",
-                (event, kind, target, evidence, action, state, now + 300)).rowcount
+                (event, kind, target, evidence, action, state, now + 300),
+            ).rowcount
             if fresh:
                 return self._transition(event, state, now, "policy")
             previous = self.get(event)
-            if (previous["kind"], previous["target"], previous["evidence"]) != (kind, target, evidence):
+            if (previous["kind"], previous["target"], previous["evidence"]) != (
+                kind,
+                target,
+                evidence,
+            ):
                 raise ValueError("Event ID reused with different evidence")
             return previous["status"]
 
@@ -71,7 +81,9 @@ class IncidentStore:
                 raise ValueError("No outstanding approval")
             if now >= row["deadline"]:
                 return self._transition(event, "EXPIRED", now, "clock")
-            return self._transition(event, "READY" if allow else "DENIED", now, reviewer)
+            return self._transition(
+                event, "READY" if allow else "DENIED", now, reviewer
+            )
 
     def execute(self, event, now, *, healthy):
         if type(healthy) is not bool:
@@ -82,16 +94,28 @@ class IncidentStore:
                 return row["status"]
             if now >= row["deadline"]:
                 return self._transition(event, "EXPIRED", now, "clock")
-            self.db.execute("INSERT INTO effects VALUES (?,?,?)",
-                            (event, row["action"], row["target"]))
+            self.db.execute(
+                "INSERT INTO effects VALUES (?,?,?)",
+                (event, row["action"], row["target"]),
+            )
             self._transition(event, "SIMULATED", now, "simulator")
-            return self._transition(event, "RESOLVED" if healthy else "ESCALATED",
-                                    now, "health-check")
+            return self._transition(
+                event, "RESOLVED" if healthy else "ESCALATED", now, "health-check"
+            )
 
     def history(self, event):
-        return [dict(row) for row in self.db.execute(
-            "SELECT ts,actor,state FROM audit WHERE incident=? ORDER BY seq", (event,))]
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT ts,actor,state FROM audit WHERE incident=? ORDER BY seq",
+                (event,),
+            )
+        ]
 
     def effects(self):
-        return [tuple(row) for row in self.db.execute(
-            "SELECT incident,action,target FROM effects ORDER BY incident")]
+        return [
+            tuple(row)
+            for row in self.db.execute(
+                "SELECT incident,action,target FROM effects ORDER BY incident"
+            )
+        ]

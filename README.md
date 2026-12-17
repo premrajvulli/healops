@@ -1,19 +1,28 @@
-# HealOps • Who can retry a failed job?
+# HealOps
 
-A failed health check, an Airflow task error and a data drift alert need different responses. This standalone Python simulator tests whether an incident policy can distinguish them, resist duplicate events and preserve the reason for each decision.
+**When is it safe to retry a failed job?** A crashed container can be restarted in this demo. A failed data load may already have written rows, so a person must approve its retry. A change in the data distribution needs investigation.
 
-**Reviewer path** — [Read the rules](engine.py) · [Review the race test](test_engine.py) · [Walk through the architecture](ARCHITECTURE.md)
+HealOps is an incident-response lab with a LangGraph workflow, a human approval step, a SQLite audit trail and an optional local model for diagnostic advice. Every alert is synthetic and every recovery is simulated.
 
-## Run in under a minute
+[How it works](WALKTHROUGH.md) · [Policy and data model](ARCHITECTURE.md) · [Agent evaluation](EVALUATION.md) · [AI security](SECURITY.md) · [Kubernetes Job](deploy/README.md)
 
-From this directory use Python 3.10+ with SQLite. No accounts, packages, GPU or Docker daemon are needed.
-
-```bash
-python3 demo.py
-python3 -m unittest discover -v
+```mermaid
+flowchart TD
+  A[Alert] --> B[Validate target and find runbook]
+  B --> C[Diagnostic advice]
+  C --> D{Policy reads the signal}
+  D -->|Unhealthy demo container| E[Simulate recovery]
+  D -->|Failed data load| F{Human decision}
+  F -->|Approved in time| E
+  F -->|Denied or expired| G[Record outcome]
+  D -->|Drift or unknown| G
+  E --> H[Verify health]
+  H --> G
 ```
 
-Expected output from the demo
+## Start with the offline demo
+
+From this directory, run `python3 demo.py`. It uses the Python standard library. A duplicate alert cannot cause a second simulated action.
 
 ```text
 E1 search-api READY -> SIMULATED -> RESOLVED
@@ -24,34 +33,30 @@ E5 catalog READY -> SIMULATED -> ESCALATED
 Simulated effects: 3
 ```
 
-Five synthetic alerts are each delivered twice. An operator approves E2. The final health check fails for E5, so another delivery cannot quietly mark it healthy.
+## Make the decision yourself
 
-## Decision table
+Use a separate Python 3.12 environment. Run once with Enter to deny, then again with APPROVE. Each invocation creates a fresh exercise.
 
-| Signal | Allowed action | Who decides? |
-| --- | --- | --- |
-| Unhealthy demo container | Simulate restart | Explicit rule, five-minute window |
-| Failed pipeline task | Simulate one retry | Demo operator approves before expiry |
-| Data shift | Investigate | Human review only |
-| Unrecognized signal | None | Default deny |
-
-```mermaid
-flowchart TD
-  A[Alert and evidence] --> B[Deduplicate by event ID]
-  B --> C{Policy}
-  C -->|Unhealthy container| D[Ready]
-  C -->|Job failure| E[Pending approval]
-  C -->|Drift or unknown| F[Review or block]
-  E -->|Approved in time| D
-  E -->|Denied or late| G[Stop]
-  D -->|Before expiry| H[Record simulated effect]
-  H --> I{Health check}
-  I -->|Pass| J[Resolved]
-  I -->|Fail| K[Escalated]
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python operator_demo.py
+python evaluate.py
+python -m unittest discover -v
 ```
 
-## Where the demo stops
+The workflow stops at `interrupt()`. Check the target, requested action and runbook. Only typing `APPROVE` within the five-minute window records a simulated retry. The graph uses an in-memory checkpoint and the demonstration assumes a trusted local operator. A process restart loses the session.
 
-This is an independent portfolio implementation using invented events. It does not restart services, call Airflow, invoke an LLM, read customer data or authenticate real people. The reviewer is a test value. All actions are database records. The architecture note separates implemented behavior from a proposed production integration.
+## What to inspect
 
-**Try a change** — In `demo.py` change the approval at second 10 to a denial. Predict which two actions remain. Run the tests, add an assertion for the new trace and explain why a later retry must not override that decision.
+| Question | Evidence |
+| --- | --- |
+| Can the model authorize a retry? | [Graph routing](agents.py) uses a validated signal. The model supplies display text only. |
+| What stops two workers acting twice? | [SQLite transactions](engine.py) and [the concurrent-worker test](test_engine.py) |
+| What happens if a reviewer approves too late? | [Graph tests](test_agents.py) advance an injected clock to the exact expiry boundary. |
+| What if a model suggests a forbidden action? | [Nine fixtures](evaluate.py) run with deliberately bad advice. |
+
+**Optional local inference.** If a compatible endpoint is already running on loopback port 8000 with a model named `Qwen/Qwen3-8B`, try `python operator_demo.py --model`. Only the signal category and fixed runbook hint are sent. Without this flag, the exercise uses the runbook alone. The optional GPU integration is separate from the verified offline tests.
+
+This is a standalone reconstruction for learning and review. It contains no internal system access, production connectors or customer data.
